@@ -1,0 +1,568 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ==================================================
+// ENUMS
+// ==================================================
+
+enum UserRole {
+  USER
+  ADMIN
+  AUDITOR
+}
+
+enum DevicePlatform {
+  DESKTOP_WEB
+  LAPTOP_WEB
+  ANDROID_WEB
+  ANDROID_TABLET_WEB
+  OTHER_WEB
+}
+
+enum DeviceTrustStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  REVOKED
+}
+
+enum AgentStatus {
+  IDLE
+  RUNNING
+  DEGRADED
+  DISABLED
+}
+
+enum TaskStatus {
+  PENDING
+  AWAITING_CONSENT
+  AWAITING_APPROVAL
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  TIMED_OUT
+}
+
+enum PrivacyMode {
+  PRIVATE_E2EE
+  CLOUD_AI_CONSENTED
+  LOCAL_AI_ONLY
+}
+
+enum ExecutionMode {
+  SEQUENTIAL
+  PARALLEL
+}
+
+enum DependencyType {
+  BLOCKS
+  CONTEXT_INPUT
+}
+
+enum NotificationSeverity {
+  INFO
+  SUCCESS
+  WARNING
+  SECURITY
+  ERROR
+}
+
+// ==================================================
+// 1. USERS & PROFILES
+// ==================================================
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  passwordHash    String
+  role            UserRole  @default(USER)
+  mfaEnabled      Boolean   @default(false)
+  mfaSecretEnc    String?   // Server-side encrypted TOTP seed (AES-256-GCM)
+  passkeyCount    Int       @default(0)
+  isActive        Boolean   @default(true)
+  emailVerifiedAt DateTime?
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  profile            UserProfile?
+  devices            Device[]
+  sessions           Session[]
+  passkeys           PasskeyCredential[]
+  tasks              AgentTask[]
+  encryptedMessages  EncryptedMessage[]  @relation("MessageSender")
+  receivedMessages   EncryptedMessage[]  @relation("MessageRecipient")
+  consentRecords     ConsentRecord[]
+  usageRecords       UsageRecord[]
+  auditEvents        AuditEvent[]
+  notifications      Notification[]
+  knowledgeSources   KnowledgeSource[]
+  systemSettings     SystemSetting[]
+
+  @@index([email])
+  @@index([role])
+  @@map("users")
+}
+
+model UserProfile {
+  id                   String      @id @default(cuid())
+  userId               String      @unique
+  displayName          String
+  avatarUrl            String?
+  bio                  String?
+  timezone             String      @default("UTC")
+  preferredTheme       String      @default("dark")
+  defaultPrivacyMode   PrivacyMode @default(PRIVATE_E2EE)
+  defaultAiProviderId  String?
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+// ==================================================
+// 2. DEVICES, PUBLIC KEYS, PASSKEYS & SESSIONS
+// ==================================================
+
+model Device {
+  id             String            @id @default(cuid())
+  userId         String
+  name           String
+  platform       DevicePlatform    @default(DESKTOP_WEB)
+  userAgent      String?
+  trustStatus    DeviceTrustStatus @default(PENDING_VERIFICATION)
+  fingerprint    String            // SHA-256 hex of public identity key
+  lastSeenAt     DateTime          @default(now())
+  verifiedAt     DateTime?
+  revokedAt      DateTime?
+  revokedReason  String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  publicKeys        DevicePublicKey[]
+  sessions          Session[]
+  sentMessages      EncryptedMessage[] @relation("SenderDevice")
+  receivedMessages  EncryptedMessage[] @relation("RecipientDevice")
+
+  @@index([userId, trustStatus])
+  @@index([fingerprint])
+  @@map("devices")
+}
+
+model DevicePublicKey {
+  id                 String    @id @default(cuid())
+  deviceId           String
+  keyVersion         Int       @default(1)
+  algorithm          String    // "ECDH-P256" | "ECDSA-P256"
+  purpose            String    // "KEY_AGREEMENT" | "IDENTITY_SIGNING"
+  publicKeyJwk       Json      // Public JWK ONLY. Private keys never leave client.
+  keyFingerprint     String
+  isActive           Boolean   @default(true)
+  expiresAt          DateTime?
+  rotatedFromKeyId   String?
+  createdAt          DateTime  @default(now())
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, isActive])
+  @@index([keyFingerprint])
+  @@map("device_public_keys")
+}
+
+model PasskeyCredential {
+  id           String   @id @default(cuid())
+  userId       String
+  credentialId String   @unique
+  publicKey    String
+  counter      Int      @default(0)
+  deviceLabel  String?
+  transports   String[]
+  createdAt    DateTime @default(now())
+  lastUsedAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("passkey_credentials")
+}
+
+model Session {
+  id           String    @id @default(cuid())
+  userId       String
+  deviceId     String?
+  tokenHash    String    @unique // SHA-256 hash of opaque session token
+  ipAddress    String?
+  userAgent    String?
+  mfaVerified  Boolean   @default(false)
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  lastActiveAt DateTime  @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([userId, expiresAt])
+  @@index([tokenHash])
+  @@map("sessions")
+}
+
+// ==================================================
+// 3. AGENTS, CAPABILITIES & PERMISSIONS
+// ==================================================
+
+model Agent {
+  id                String      @id @default(cuid())
+  slug              String      @unique // e.g. "master-orchestrator", "research-agent"
+  name              String
+  role              String
+  description       String
+  status            AgentStatus @default(IDLE)
+  version           String      @default("1.0.0")
+  defaultTimeoutMs  Int         @default(30000)
+  maxRetries        Int         @default(2)
+  maxRecursionDepth Int         @default(3)
+  inputSchema       Json
+  outputSchema      Json
+  isSystem          Boolean     @default(true)
+  isEnabled         Boolean     @default(true)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  capabilities AgentCapability[]
+  permissions  AgentPermission[]
+  executions   AgentExecution[]
+
+  @@index([slug])
+  @@index([status])
+  @@map("agents")
+}
+
+model AgentCapability {
+  id          String   @id @default(cuid())
+  agentId     String
+  key         String
+  label       String
+  description String
+  createdAt   DateTime @default(now())
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, key])
+  @@map("agent_capabilities")
+}
+
+model AgentPermission {
+  id           String   @id @default(cuid())
+  agentId      String
+  scope        String   // e.g. "knowledge:read", "code:analyze", "network:approved_only"
+  level        String   // "READ" | "WRITE" | "EXECUTE" | "DENY"
+  description  String
+  requiresAuth Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, scope])
+  @@map("agent_permissions")
+}
+
+// ==================================================
+// 4. TASKS, EXECUTIONS, EVENTS & DEPENDENCIES
+// ==================================================
+
+model AgentTask {
+  id               String        @id @default(cuid())
+  userId           String
+  title            String
+  prompt           String?       // NULL in PRIVATE_E2EE mode (never store plaintext)
+  privacyMode      PrivacyMode   @default(CLOUD_AI_CONSENTED)
+  executionMode    ExecutionMode @default(PARALLEL)
+  status           TaskStatus    @default(PENDING)
+  classification   String?
+  priority         Int           @default(2) // 1=High, 2=Normal, 3=Low
+  progress         Int           @default(0) // 0-100
+  providerSlug     String?
+  requiresApproval Boolean       @default(false)
+  approvedAt       DateTime?
+  executionPlan    Json?
+  finalResult      Json?
+  errorSummary     String?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  cancelledAt      DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  executions   AgentExecution[]
+  events       TaskEvent[]
+  dependencies TaskDependency[] @relation("TaskDependsOn")
+  dependents   TaskDependency[] @relation("TaskRequiredBy")
+  usageRecords UsageRecord[]
+
+  @@index([userId, status])
+  @@index([createdAt])
+  @@map("agent_tasks")
+}
+
+model AgentExecution {
+  id            String     @id @default(cuid())
+  taskId        String
+  agentId       String
+  stepOrder     Int        @default(1)
+  recursionDepth Int       @default(0)
+  status        TaskStatus @default(PENDING)
+  attempt       Int        @default(1)
+  maxRetries    Int        @default(2)
+  timeoutMs     Int        @default(30000)
+  inputPayload  Json?
+  outputPayload Json?
+  errorMessage  String?
+  tokensUsed    Int        @default(0)
+  estimatedCost Float      @default(0)
+  latencyMs     Int?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime   @default(now())
+
+  task  AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  agent Agent     @relation(fields: [agentId], references: [id], onDelete: Restrict)
+
+  @@index([taskId, stepOrder])
+  @@index([agentId, status])
+  @@map("agent_executions")
+}
+
+model TaskEvent {
+  id        String   @id @default(cuid())
+  taskId    String
+  agentSlug String?
+  eventType String   // e.g. "PLAN_CREATED", "STEP_STARTED", "STEP_COMPLETED", "FAILED"
+  message   String
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  task AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+  @@map("task_events")
+}
+
+model TaskDependency {
+  id              String         @id @default(cuid())
+  taskId          String
+  dependsOnTaskId String
+  type            DependencyType @default(BLOCKS)
+  createdAt       DateTime       @default(now())
+
+  task          AgentTask @relation("TaskDependsOn", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOnTask AgentTask @relation("TaskRequiredBy", fields: [dependsOnTaskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, dependsOnTaskId])
+  @@map("task_dependencies")
+}
+
+// ==================================================
+// 5. E2EE MESSAGES & ATTACHMENTS (CIPHERTEXT ONLY)
+// ==================================================
+
+model EncryptedMessage {
+  id                String   @id @default(cuid())
+  conversationId    String
+  senderUserId      String
+  senderDeviceId    String
+  recipientUserId   String
+  recipientDeviceId String?
+  keyVersion        Int      @default(1)
+  algorithm         String   @default("ECDH-P256+HKDF-SHA256+AES-256-GCM")
+  ciphertext        String   // Base64 encoded AES-256-GCM ciphertext
+  iv                String   // Base64 encoded 96-bit random IV
+  senderEphemeralKey Json    // Ephemeral ECDH public JWK for forward secrecy
+  signature         String   // Base64 ECDSA-P256 signature over envelope
+  sequenceNumber    Int      // Monotonic counter for replay protection
+  nonce             String   @unique // Unique nonce for replay protection
+  sentAt            DateTime @default(now())
+  expiresAt         DateTime?
+
+  senderUser      User                  @relation("MessageSender", fields: [senderUserId], references: [id], onDelete: Cascade)
+  recipientUser   User                  @relation("MessageRecipient", fields: [recipientUserId], references: [id], onDelete: Cascade)
+  senderDevice    Device                @relation("SenderDevice", fields: [senderDeviceId], references: [id], onDelete: Restrict)
+  recipientDevice Device?               @relation("RecipientDevice", fields: [recipientDeviceId], references: [id], onDelete: SetNull)
+  attachments     EncryptedAttachment[]
+
+  @@index([conversationId, sequenceNumber])
+  @@index([senderUserId, recipientUserId])
+  @@index([sentAt])
+  @@map("encrypted_messages")
+}
+
+model EncryptedAttachment {
+  id              String   @id @default(cuid())
+  messageId       String
+  encryptedMeta   String   // Encrypted filename/mime JSON ciphertext
+  iv              String
+  ciphertextRef   String   // External object storage key (never local FS on Vercel)
+  sizeBytes       Int
+  sha256Cipher    String   // Integrity digest of ciphertext blob
+  createdAt       DateTime @default(now())
+
+  message EncryptedMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@map("encrypted_attachments")
+}
+
+// ==================================================
+// 6. CONSENT, AI PROVIDERS & USAGE
+// ==================================================
+
+model ConsentRecord {
+  id              String      @id @default(cuid())
+  userId          String
+  privacyMode     PrivacyMode
+  providerSlug    String
+  dataCategories  String[]    // e.g. ["prompt_text", "code_snippet"]
+  granted         Boolean
+  purpose         String
+  policyVersion   String      @default("1.0")
+  ipAddress       String?
+  revokedAt       DateTime?
+  expiresAt       DateTime?
+  createdAt       DateTime    @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, providerSlug, granted])
+  @@map("consent_records")
+}
+
+model AIProvider {
+  id             String   @id @default(cuid())
+  slug           String   @unique // "openai" | "anthropic" | "gemini" | "ollama" | "local-deterministic"
+  name           String
+  isLocal        Boolean  @default(false)
+  isEnabled      Boolean  @default(false)
+  isDefault      Boolean  @default(false)
+  defaultModel   String
+  fallbackOrder  Int      @default(10)
+  costPer1kInput Float    @default(0)
+  costPer1kOutput Float   @default(0)
+  dataPolicyNote String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  usageRecords UsageRecord[]
+
+  @@map("ai_providers")
+}
+
+model UsageRecord {
+  id           String   @id @default(cuid())
+  userId       String
+  taskId       String?
+  providerId   String?
+  providerSlug String
+  model        String
+  agentSlug    String
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  totalTokens  Int      @default(0)
+  costUsd      Float    @default(0)
+  latencyMs    Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task     AgentTask?  @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  provider AIProvider? @relation(fields: [providerId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([providerSlug, createdAt])
+  @@map("usage_records")
+}
+
+// ==================================================
+// 7. AUDIT, NOTIFICATIONS, KNOWLEDGE & SETTINGS
+// ==================================================
+
+model AuditEvent {
+  id           String   @id @default(cuid())
+  userId       String?
+  actorType    String   // "USER" | "AGENT" | "SYSTEM"
+  actorId      String?
+  action       String   // e.g. "AUTH_LOGIN", "DEVICE_REVOKED", "CONSENT_GRANTED"
+  resourceType String
+  resourceId   String?
+  outcome      String   // "SUCCESS" | "DENIED" | "FAILURE"
+  ipAddress    String?
+  metadata     Json?    // Never include plaintext messages, passwords, or keys
+  createdAt    DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_events")
+}
+
+model Notification {
+  id        String               @id @default(cuid())
+  userId    String
+  title     String
+  body      String
+  severity  NotificationSeverity @default(INFO)
+  category  String               @default("SYSTEM")
+  readAt    DateTime?
+  linkUrl   String?
+  createdAt DateTime             @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model KnowledgeSource {
+  id              String   @id @default(cuid())
+  userId          String
+  title           String
+  sourceType      String   // "DOCUMENT" | "NOTE" | "POLICY" | "API_SPEC"
+  contentSummary  String
+  allowedAgents   String[]
+  isPrivate       Boolean  @default(true)
+  isEncrypted     Boolean  @default(false)
+  tags            String[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isPrivate])
+  @@map("knowledge_sources")
+}
+
+model SystemSetting {
+  id          String   @id @default(cuid())
+  userId      String?  // NULL = global platform setting
+  key         String
+  value       Json
+  description String?
+  updatedAt   DateTime @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@map("system_settings")
+}
