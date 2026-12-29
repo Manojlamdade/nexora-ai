@@ -47,9 +47,34 @@ export type AppEnv = z.infer<typeof envSchema>;
 
 let cachedEnv: AppEnv | null = null;
 
+function normalizeProcessEnv(): Record<string, string | undefined> {
+  const normalized: Record<string, string | undefined> = {};
+  for (const [key, val] of Object.entries(process.env)) {
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      normalized[key] = trimmed.length > 0 ? trimmed : undefined;
+    } else {
+      normalized[key] = undefined;
+    }
+  }
+
+  // Fallback to Vercel's automatic VERCEL_URL if NEXT_PUBLIC_APP_URL is unset,
+  // and ensure scheme is present so z.string().url() never fails on bare domains.
+  if (!normalized.NEXT_PUBLIC_APP_URL && normalized.VERCEL_URL) {
+    normalized.NEXT_PUBLIC_APP_URL = `https://${normalized.VERCEL_URL}`;
+  } else if (
+    normalized.NEXT_PUBLIC_APP_URL &&
+    !/^https?:\/\//i.test(normalized.NEXT_PUBLIC_APP_URL)
+  ) {
+    normalized.NEXT_PUBLIC_APP_URL = `https://${normalized.NEXT_PUBLIC_APP_URL}`;
+  }
+
+  return normalized;
+}
+
 export function getEnv(): AppEnv {
   if (cachedEnv) return cachedEnv;
-  const parsed = envSchema.safeParse(process.env);
+  const parsed = envSchema.safeParse(normalizeProcessEnv());
   if (!parsed.success) {
     // Do not dump secret values; only report invalid field names.
     const fields = Object.keys(parsed.error.flatten().fieldErrors).join(", ");
