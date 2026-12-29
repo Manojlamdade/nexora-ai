@@ -10,13 +10,25 @@ import {
 } from "@/lib/security/crypto-server";
 import { inspectPromptSecurity } from "@/lib/security/prompt-guard";
 import { checkRateLimit, clearRateLimitBuckets } from "@/lib/security/rate-limit";
+import { getOrSetCache, cacheDelete } from "@/lib/cache/redis";
 
 describe("Security Controls", () => {
-  it("hashes and verifies passwords with scrypt", () => {
+  it("hashes and verifies passwords with Argon2id", () => {
     const hash = hashPassword("StrongPass123!");
-    expect(hash.startsWith("scrypt$")).toBe(true);
+    expect(hash.startsWith("argon2id$")).toBe(true);
     expect(verifyPassword("StrongPass123!", hash)).toBe(true);
     expect(verifyPassword("WrongPass123!", hash)).toBe(false);
+  });
+
+  it("caches and invalidates entries cleanly via Redis/memory layer", async () => {
+    await cacheDelete("test:cache:key");
+    const first = await getOrSetCache("test:cache:key", 30, async () => ({ count: 42 }));
+    expect(first.cacheHit).toBe(false);
+    expect(first.value.count).toBe(42);
+
+    const second = await getOrSetCache("test:cache:key", 30, async () => ({ count: 99 }));
+    expect(second.cacheHit).toBe(true);
+    expect(second.value.count).toBe(42);
   });
 
   it("encrypts and decrypts server-side secrets with AES-256-GCM", () => {

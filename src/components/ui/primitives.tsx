@@ -78,6 +78,18 @@ export function Button({
   );
 }
 
+export function Skeleton({ className }: { className?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        "animate-pulse rounded-xl bg-[var(--bg-elevated)]/80",
+        className
+      )}
+    />
+  );
+}
+
 export function PageHeader({
   title,
   description,

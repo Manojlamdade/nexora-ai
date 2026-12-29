@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { Play, ShieldAlert, CheckCircle2, Lock, Cpu, Clock } from "lucide-react";
 import { AppShell } from "@/components/navigation/AppShell";
-import { Badge, Button, Card, PageHeader } from "@/components/ui/primitives";
+import { Badge, Button, Card, PageHeader, Skeleton } from "@/components/ui/primitives";
 import { AGENT_REGISTRY } from "@/server/agents/registry";
 import type { AIModelDefinition, ExecutionMode, PrivacyMode, ProviderSlug } from "@/types";
 import type { OrchestrationOutcome } from "@/server/orchestration/engine";
@@ -254,7 +254,19 @@ export default function WorkspacePage() {
 
         {/* Live Output Panel */}
         <div className="space-y-4 xl:col-span-3">
-          {!outcome ? (
+          {running && !outcome ? (
+            <Card className="space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-blue-400">
+                  Orchestrating {title}…
+                </span>
+                <Badge tone="blue">{executionMode}</Badge>
+              </div>
+              <Skeleton className="h-6 w-2/3" />
+              <Skeleton className="h-32 w-full" />
+              <Skeleton className="h-16 w-full" />
+            </Card>
+          ) : !outcome ? (
             <Card className="flex min-h-[340px] flex-col items-center justify-center text-center">
               <Cpu className="h-10 w-10 text-blue-400/70" />
               <h2 className="mt-3 text-base font-semibold">Ready for Orchestration</h2>

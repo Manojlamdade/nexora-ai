@@ -1,16 +1,48 @@
 import crypto from "crypto";
 
+const ARGON2_MEMORY_KIB = 19456; // OWASP recommended 19 MiB
+const ARGON2_PASSES = 2;
+const ARGON2_PARALLELISM = 1;
+const ARGON2_TAG_LEN = 32;
+
 const SCRYPT_KEY_LENGTH = 64;
 const SCRYPT_COST = 16384;
 const SCRYPT_BLOCK_SIZE = 8;
 const SCRYPT_PARALLEL = 1;
 
 /**
- * Hash a password using Node.js scrypt with a unique 16-byte random salt.
- * Format: scrypt$N$r$p$<saltHex>$<hashHex>
+ * Hash a password using Argon2id (OWASP recommended) via Node.js crypto.argon2Sync,
+ * with scrypt fallback if running on a runtime without built-in Argon2id.
+ * Format: argon2id$v=19$m=19456,t=2,p=1$<saltB64>$<hashB64>
  */
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16);
+  const argon2SyncFn = (crypto as unknown as {
+    argon2Sync?: (
+      alg: string,
+      opts: {
+        message: string;
+        nonce: Buffer;
+        parallelism: number;
+        memory: number;
+        passes: number;
+        tagLength: number;
+      }
+    ) => Buffer;
+  }).argon2Sync;
+
+  if (typeof argon2SyncFn === "function") {
+    const derived = argon2SyncFn("argon2id", {
+      message: password,
+      nonce: salt,
+      parallelism: ARGON2_PARALLELISM,
+      memory: ARGON2_MEMORY_KIB,
+      passes: ARGON2_PASSES,
+      tagLength: ARGON2_TAG_LEN,
+    });
+    return `argon2id$v=19$m=${ARGON2_MEMORY_KIB},t=${ARGON2_PASSES},p=${ARGON2_PARALLELISM}$${salt.toString("base64url")}$${derived.toString("base64url")}`;
+  }
+
   const derived = crypto.scryptSync(password, salt, SCRYPT_KEY_LENGTH, {
     N: SCRYPT_COST,
     r: SCRYPT_BLOCK_SIZE,
@@ -20,9 +52,51 @@ export function hashPassword(password: string): string {
 }
 
 /**
- * Verify a password against a stored scrypt hash using constant-time comparison.
+ * Verify a password against stored Argon2id (or legacy scrypt) hash using constant-time comparison.
  */
 export function verifyPassword(password: string, storedHash: string): boolean {
+  if (storedHash.startsWith("argon2id$")) {
+    const parts = storedHash.split("$");
+    if (parts.length !== 5) return false;
+    const paramPairs = Object.fromEntries(
+      (parts[2] ?? "").split(",").map((kv) => kv.split("="))
+    );
+    const memory = Number(paramPairs.m);
+    const passes = Number(paramPairs.t);
+    const parallelism = Number(paramPairs.p);
+    const saltB64 = parts[3];
+    const expectedB64 = parts[4];
+    if (!memory || !passes || !parallelism || !saltB64 || !expectedB64) return false;
+
+    const argon2SyncFn = (crypto as unknown as {
+      argon2Sync?: (
+        alg: string,
+        opts: {
+          message: string;
+          nonce: Buffer;
+          parallelism: number;
+          memory: number;
+          passes: number;
+          tagLength: number;
+        }
+      ) => Buffer;
+    }).argon2Sync;
+    if (typeof argon2SyncFn !== "function") return false;
+
+    const salt = Buffer.from(saltB64, "base64url");
+    const expected = Buffer.from(expectedB64, "base64url");
+    const actual = argon2SyncFn("argon2id", {
+      message: password,
+      nonce: salt,
+      parallelism,
+      memory,
+      passes,
+      tagLength: expected.length,
+    });
+    if (actual.length !== expected.length) return false;
+    return crypto.timingSafeEqual(actual, expected);
+  }
+
   const parts = storedHash.split("$");
   if (parts.length !== 6 || parts[0] !== "scrypt") return false;
   const n = Number(parts[1]);

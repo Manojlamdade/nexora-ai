@@ -92,6 +92,12 @@ export default function DevicesPage() {
   }
 
   async function handleDeviceAction(deviceId: string, action: "verify" | "revoke") {
+    const prevDevices = devices;
+    const nextStatus = action === "verify" ? "VERIFIED" : "REVOKED";
+    // Optimistic UI update with rollback on failure
+    setDevices((cur) =>
+      cur.map((d) => (d.id === deviceId ? { ...d, trustStatus: nextStatus } : d))
+    );
     setBusy(true);
     try {
       const res = await fetch("/api/v1/devices", {
@@ -99,7 +105,11 @@ export default function DevicesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deviceId, action }),
       });
-      if (res.ok) await refreshServerDevices();
+      if (!res.ok) throw new Error("Failed");
+      await refreshServerDevices();
+    } catch {
+      setDevices(prevDevices);
+      setStatus(`Failed to ${action} device. Reverted change.`);
     } finally {
       setBusy(false);
     }

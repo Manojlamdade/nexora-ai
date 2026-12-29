@@ -33,9 +33,22 @@ export async function GET(req: NextRequest) {
     return apiError("UNAUTHORIZED", "Authentication required to list saved tasks.", requestId, 401);
   }
 
+  const q = req.nextUrl.searchParams.get("q")?.trim();
+  const where = {
+    userId: user.id,
+    ...(q
+      ? {
+          OR: [
+            { title: { contains: q, mode: "insensitive" as const } },
+            { classification: { contains: q, mode: "insensitive" as const } },
+          ],
+        }
+      : {}),
+  };
+
   const [tasks, total] = await Promise.all([
     prisma.agentTask.findMany({
-      where: { userId: user.id },
+      where,
       include: {
         executions: { include: { agent: true }, orderBy: { stepOrder: "asc" } },
         events: { orderBy: { createdAt: "desc" }, take: 10 },
@@ -44,7 +57,7 @@ export async function GET(req: NextRequest) {
       skip,
       take: limit,
     }),
-    prisma.agentTask.count({ where: { userId: user.id } }),
+    prisma.agentTask.count({ where }),
   ]);
 
   return apiSuccess({ tasks, databaseConfigured: true }, requestId, {
