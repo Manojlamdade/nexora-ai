@@ -65,8 +65,8 @@ export async function GET(req: NextRequest) {
   });
 
   const commands = rows
-    .map((r) => r.value as unknown as StoredCommand)
-    .filter((c) => !target || c.target === target);
+    .map((r: { value: unknown }) => r.value as StoredCommand)
+    .filter((c: StoredCommand) => !target || c.target === target);
 
   return apiSuccess({ commands, databaseConfigured: true }, requestId);
 }

@@ -5,7 +5,7 @@
   "description": "NEXORA AI — One Intelligence. Multiple Agents. Unlimited Possibilities.",
   "scripts": {
     "dev": "next dev",
-    "build": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('node_modules/.prisma/client/index.js')){cp.execSync('npx prisma generate',{stdio:'inherit'});}\" && next build",
+    "build": "node -e \"const fs=require('fs'),cp=require('child_process');if(process.env.VERCEL||!fs.existsSync('node_modules/.prisma/client/schema.prisma')){cp.execSync('npx prisma generate',{stdio:'inherit'});}\" && next build",
     "postbuild": "node -e \"const fs=require('fs'),p='.next/routes-manifest.json';if(fs.existsSync(p)){const m=JSON.parse(fs.readFileSync(p,'utf8'));if(!Array.isArray(m.dataRoutes)){m.dataRoutes=[];fs.writeFileSync(p,JSON.stringify(m,null,2));}}\"",
     "start": "next start",
     "lint": "tsc --noEmit",
