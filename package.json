@@ -5,7 +5,7 @@
   "description": "NEXORA AI — One Intelligence. Multiple Agents. Unlimited Possibilities.",
   "scripts": {
     "dev": "next dev",
-    "build": "node -e \"const fs=require('fs'),cp=require('child_process');if(process.env.VERCEL||!fs.existsSync('node_modules/.prisma/client/schema.prisma')){cp.execSync('npx prisma generate',{stdio:'inherit'});}\" && next build",
+    "build": "npx --yes prisma@6.19.3 generate && next build",
     "postbuild": "node -e \"const fs=require('fs'),p='.next/routes-manifest.json';if(fs.existsSync(p)){const m=JSON.parse(fs.readFileSync(p,'utf8'));if(!Array.isArray(m.dataRoutes)){m.dataRoutes=[];fs.writeFileSync(p,JSON.stringify(m,null,2));}}\"",
     "start": "next start",
     "lint": "tsc --noEmit",
@@ -19,11 +19,12 @@
     "verify": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "@prisma/client": "^6.6.0",
+    "@prisma/client": "6.19.3",
     "clsx": "^2.1.1",
     "ioredis": "^6.2.0",
     "lucide-react": "^0.487.0",
     "next": "^15.3.0",
+    "prisma": "6.19.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.2.0",
@@ -34,7 +35,6 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.0.12",
     "@types/react-dom": "^19.0.4",
-    "prisma": "^8.0.1",
     "tailwindcss": "^4.1.3",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
