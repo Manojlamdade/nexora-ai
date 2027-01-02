@@ -1,15 +1,6 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from "recharts";
 import { AppShell } from "@/components/navigation/AppShell";
 import { Card, PageHeader } from "@/components/ui/primitives";
 import { AGENT_REGISTRY } from "@/server/agents/registry";
@@ -19,6 +10,8 @@ const TIMEOUT_BUDGET_DATA = AGENT_REGISTRY.map((a) => ({
   name: a.name.replace(" Agent", "").replace(" Orchestrator", ""),
   timeoutSec: Math.round(a.defaultTimeoutMs / 1000),
 }));
+
+const MAX_TIMEOUT = Math.max(...TIMEOUT_BUDGET_DATA.map((d) => d.timeoutSec), 1);
 
 export default function AnalyticsPage() {
   const [summary, setSummary] = useState({ totalTokens: 0, totalCostUsd: 0, recordCount: 0 });
@@ -61,23 +54,24 @@ export default function AnalyticsPage() {
 
       <Card className="mt-6">
         <h2 className="mb-4 text-sm font-semibold">Agent Execution Timeout SLA (seconds)</h2>
-        <div className="h-72 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={TIMEOUT_BUDGET_DATA}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.18)" />
-              <XAxis dataKey="name" tick={{ fill: "#94a3b8", fontSize: 11 }} />
-              <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: "#0f172a",
-                  border: "1px solid #1e293b",
-                  borderRadius: "10px",
-                  fontSize: "12px",
-                }}
-              />
-              <Bar dataKey="timeoutSec" fill="#6366f1" radius={[6, 6, 0, 0]} name="Timeout (s)" />
-            </BarChart>
-          </ResponsiveContainer>
+        <div className="space-y-3">
+          {TIMEOUT_BUDGET_DATA.map((item) => {
+            const pct = Math.round((item.timeoutSec / MAX_TIMEOUT) * 100);
+            return (
+              <div key={item.name} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--text-primary)]">{item.name}</span>
+                  <span className="text-[var(--text-muted)]">{item.timeoutSec}s</span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-blue-600 to-violet-600"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
       </Card>
     </AppShell>
