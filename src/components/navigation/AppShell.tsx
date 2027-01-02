@@ -38,6 +38,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     title: "Command Center",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/control", label: "Phone & Laptop", icon: Smartphone },
       { href: "/workspace", label: "AI Workspace", icon: MessageSquareCode },
       { href: "/agents/control", label: "Multi-Agent Control", icon: Cpu },
       { href: "/agents", label: "Agent Directory", icon: Bot },
