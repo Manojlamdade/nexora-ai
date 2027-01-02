@@ -44,6 +44,7 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  serverExternalPackages: ["ioredis", "@prisma/client"],
   async headers() {
     return [
       {

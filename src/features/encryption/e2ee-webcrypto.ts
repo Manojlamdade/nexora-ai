@@ -44,8 +44,11 @@ function getSubtle(): SubtleCrypto {
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
-  if (typeof Buffer !== "undefined") {
-    return Buffer.from(bytes).toString("base64");
+  const NodeBuffer = Reflect.get(globalThis, "Buffer") as
+    | { from(data: Uint8Array): { toString(enc: string): string } }
+    | undefined;
+  if (NodeBuffer) {
+    return NodeBuffer.from(bytes).toString("base64");
   }
   let binary = "";
   for (const b of bytes) binary += String.fromCharCode(b);
@@ -53,8 +56,11 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
-  if (typeof Buffer !== "undefined") {
-    return new Uint8Array(Buffer.from(b64, "base64"));
+  const NodeBuffer = Reflect.get(globalThis, "Buffer") as
+    | { from(data: string, enc: string): Uint8Array }
+    | undefined;
+  if (NodeBuffer) {
+    return new Uint8Array(NodeBuffer.from(b64, "base64"));
   }
   const binary = atob(b64);
   const out = new Uint8Array(binary.length);
